@@ -1,0 +1,1049 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Cofradía del Rosario Santo Domingo - Administración</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+    <style>
+        body { -webkit-tap-highlight-color: transparent; background-color: #f8fafc; }
+        #qr-reader { width: 100%; max-width: 500px; margin: 0 auto; border-radius: 16px; overflow: hidden; border: none !important; }
+        #qr-reader__scan_region { background: black; }
+        #qr-reader button { background: #3b82f6; color: white; padding: 10px 20px; border-radius: 10px; font-weight: bold; margin: 5px; cursor: pointer; border: none; }
+
+        /* Estilos exclusivos para impresión / exportación a PDF */
+        #print-area { display: none; }
+
+        @media print {
+            body { background: #ffffff !important; padding-bottom: 0 !important; }
+            #root > div > :not(#print-area) { display: none !important; }
+            #print-area {
+                display: block !important;
+                width: 100%;
+                color: #0f172a;
+                font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+            }
+            .print-break-avoid { break-inside: avoid; page-break-inside: avoid; }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900 font-sans min-h-screen flex flex-col justify-between pb-24">
+    <div id="root"></div>
+
+    <script type="text/babel" data-type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const { useState, useEffect, useRef } = React;
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyDJMcdlz1nlUcCynonikWnvQMIPQEVvp2Y",
+            authDomain: "asistencia-d5169.firebaseapp.com",
+            projectId: "asistencia-d5169",
+            storageBucket: "asistencia-d5169.firebasestorage.app",
+            messagingSenderId: "231825021032",
+            appId: "1:231825021032:web:e39fad074e1f7e4454c3dd",
+            measurementId: "G-NP5Z250FVS"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const appId = 'cofradia-rosario-santo-domingo';
+
+        // 10 usuarios predeterminados de acceso (puedes editar usuario, contraseña y nombre aquí)
+        const STAFF_USERS = [
+            { username: 'Administrador', password: 'Sakina20', fullName: 'Administrador' },
+            { username: 'Antonio Vega', password: 'Rosario2026', fullName: 'Antonio Vega - Encargado General' },
+            { username: 'Luis Juarez', password: 'SantoDomingo2026', fullName: 'Luis Juarez - Secretario' },
+            { username: 'Geovany Molina', password: 'Admin2026', fullName: 'Fray Geovany Molina - Presidente' },
+            { username: 'Azucena Marroquin', password: 'SexyGirl69', fullName: 'Azucena Marroquin - Jefe de Division del Rosario Viviente' },
+            { username: 'operador6', password: '123', fullName: 'Encargado 06 - Control' },
+            { username: 'operador7', password: '123', fullName: 'Encargado 07 - Control' },
+            { username: 'operador8', password: '123', fullName: 'Encargado 08 - Control' },
+            { username: 'operador9', password: '123', fullName: 'Encargado 09 - Control' },
+            { username: 'operador10', password: '123', fullName: 'Encargado 10 - Control' }
+        ];
+
+        const getAttendanceEntry = (attRecord, userId) => {
+            const raw = attRecord?.[userId];
+            if (!raw) {
+                return { present: false, markedBy: null, markedAt: null };
+            }
+            if (typeof raw === 'boolean') {
+                return { present: raw, markedBy: 'Registro previo', markedAt: 'Sin hora registrada' };
+            }
+            return {
+                present: Boolean(raw.present),
+                markedBy: raw.markedBy || 'Encargado',
+                markedAt: raw.markedAt || 'Sin hora registrada'
+            };
+        };
+
+        const formatNowDateTime = () => {
+            const now = new Date();
+            const fecha = now.toLocaleDateString('es-GT', { year: 'numeric', month: '2-digit', day: '2-digit' });
+            const hora = now.toLocaleTimeString('es-GT', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            return `${fecha} ${hora}`;
+        };
+
+        function App() {
+            const [currentStaff, setCurrentStaff] = useState(() => {
+                try {
+                    const saved = sessionStorage.getItem('cofradia_staff_user');
+                    return saved ? JSON.parse(saved) : null;
+                } catch {
+                    return null;
+                }
+            });
+            const [loginForm, setLoginForm] = useState({ username: '', password: '' });
+
+            const [users, setUsers] = useState([]);
+            const [activities, setActivities] = useState([]);
+            const [attendance, setAttendance] = useState({});
+            const [activeTab, setActiveTab] = useState('dashboard');
+            const [notification, setNotification] = useState(null);
+
+            const [scannerActive, setScannerActive] = useState(false);
+            const [selectedActivityForAttendance, setSelectedActivityForAttendance] = useState('');
+            const lastScanRef = useRef({ data: null, time: 0 });
+
+            // Modal QR Miembro
+            const [qrModalUser, setQrModalUser] = useState(null);
+            const qrContainerRef = useRef(null);
+
+            // Formularios
+            const [userForm, setUserForm] = useState({ fullName: '', idNumber: '', phone: '', address: '' });
+            const [activityForm, setActivityForm] = useState({ name: '', date: '' });
+            const [selectedActivityForReport, setSelectedActivityForReport] = useState('');
+
+            // Accesos rápidos PDF desde Dashboard
+            const [pdfActivityId, setPdfActivityId] = useState('');
+            const [pdfMemberId, setPdfMemberId] = useState('');
+            const [printConfig, setPrintConfig] = useState(null);
+
+            // Visualizador del miembro (por DPI o código CF-...)
+            const [viewerQuery, setViewerQuery] = useState('');
+            const [viewedMember, setViewedMember] = useState(null);
+            const viewerQrRef = useRef(null);
+
+            useEffect(() => {
+                const unsubUsers = onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'users'), (snap) => {
+                    const list = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+                    setUsers(list);
+                    if (list.length > 0 && !pdfMemberId) {
+                        setPdfMemberId(list[0].id);
+                    }
+                });
+
+                const unsubActivities = onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'activities'), (snap) => {
+                    const acts = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+                    setActivities(acts);
+                    if (acts.length > 0) {
+                        setSelectedActivityForAttendance(prev => prev || acts[0].id);
+                        setSelectedActivityForReport(prev => prev || acts[0].id);
+                        setPdfActivityId(prev => prev || acts[0].id);
+                    }
+                });
+
+                const unsubAttendance = onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'attendance'), (snap) => {
+                    const attData = {};
+                    snap.docs.forEach(d => { attData[d.id] = d.data(); });
+                    setAttendance(attData);
+                });
+
+                return () => { unsubUsers(); unsubActivities(); unsubAttendance(); };
+            }, []);
+
+            useEffect(() => {
+                if (qrModalUser && qrContainerRef.current) {
+                    qrContainerRef.current.innerHTML = "";
+                    new QRCode(qrContainerRef.current, {
+                        text: qrModalUser.uniqueCode || qrModalUser.idNumber,
+                        width: 180,
+                        height: 180,
+                        colorDark: "#000000",
+                        colorLight: "#ffffff",
+                        correctLevel: QRCode.CorrectLevel.H
+                    });
+                }
+            }, [qrModalUser]);
+
+            useEffect(() => {
+                if (viewedMember && viewerQrRef.current) {
+                    viewerQrRef.current.innerHTML = "";
+                    new QRCode(viewerQrRef.current, {
+                        text: viewedMember.uniqueCode || viewedMember.idNumber,
+                        width: 140,
+                        height: 140,
+                        colorDark: "#000000",
+                        colorLight: "#ffffff",
+                        correctLevel: QRCode.CorrectLevel.H
+                    });
+                }
+            }, [viewedMember, users]);
+
+            useEffect(() => {
+                let html5QrcodeScanner;
+                if (scannerActive && document.getElementById("qr-reader")) {
+                    html5QrcodeScanner = new Html5QrcodeScanner("qr-reader", { fps: 10, qrbox: { width: 250, height: 250 } }, false);
+                    html5QrcodeScanner.render((decodedText) => processScannedData(decodedText), () => {});
+                }
+                return () => { if (html5QrcodeScanner) html5QrcodeScanner.clear().catch(e => {}); };
+            }, [scannerActive, currentStaff, selectedActivityForAttendance, users]);
+
+            useEffect(() => {
+                if (!printConfig) return;
+                const timer = setTimeout(() => {
+                    window.print();
+                }, 200);
+                return () => clearTimeout(timer);
+            }, [printConfig]);
+
+            const showNotification = (msg, type = 'success') => {
+                setNotification({ msg, type });
+                setTimeout(() => setNotification(null), 3200);
+            };
+
+            const generateId = () => Math.random().toString(36).substr(2, 9);
+
+            const handleLogin = (e) => {
+                e.preventDefault();
+                const userClean = loginForm.username.trim().toLowerCase();
+                const found = STAFF_USERS.find(
+                    u => u.username.toLowerCase() === userClean && u.password === loginForm.password
+                );
+                if (!found) {
+                    return showNotification('Usuario o contraseña incorrectos', 'error');
+                }
+                setCurrentStaff(found);
+                try {
+                    sessionStorage.setItem('cofradia_staff_user', JSON.stringify(found));
+                } catch {}
+                setLoginForm({ username: '', password: '' });
+                showNotification(`Bienvenido/a, ${found.fullName}`);
+            };
+
+            const handleLogout = () => {
+                setCurrentStaff(null);
+                setScannerActive(false);
+                try {
+                    sessionStorage.removeItem('cofradia_staff_user');
+                } catch {}
+                showNotification('Sesión cerrada');
+            };
+
+            const markAttendanceRecord = async (actId, userId, presentState) => {
+                const actorLabel = currentStaff ? `${currentStaff.fullName} (${currentStaff.username})` : 'Sistema';
+                const timestamp = formatNowDateTime();
+                await setDoc(
+                    doc(db, 'artifacts', appId, 'public', 'data', 'attendance', actId),
+                    {
+                        [userId]: {
+                            present: presentState,
+                            markedBy: actorLabel,
+                            markedAt: timestamp
+                        }
+                    },
+                    { merge: true }
+                );
+                return { actorLabel, timestamp };
+            };
+
+            const processScannedData = async (scannedData) => {
+                if (lastScanRef.current.data === scannedData && (Date.now() - lastScanRef.current.time < 3000)) return;
+                lastScanRef.current = { data: scannedData, time: Date.now() };
+
+                const foundUser = users.find(u => u.id === scannedData || u.idNumber === scannedData || u.uniqueCode === scannedData);
+                if (foundUser) {
+                    if (!selectedActivityForAttendance) return showNotification('Selecciona una actividad primero', 'error');
+                    const { actorLabel, timestamp } = await markAttendanceRecord(selectedActivityForAttendance, foundUser.id, true);
+                    showNotification(`Asistencia de ${foundUser.fullName} (${timestamp}) por ${actorLabel}`, 'success');
+                } else {
+                    showNotification('Código QR / Usuario no encontrado', 'error');
+                }
+            };
+
+            const handleAddUser = async (e) => {
+                e.preventDefault();
+                if (!userForm.fullName || !userForm.idNumber) return showNotification('Nombre y DPI obligatorios', 'error');
+                const cleanDpi = userForm.idNumber.trim();
+                const id = 'user_' + cleanDpi;
+                const uniqueCode = 'CF-' + cleanDpi;
+                
+                await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'users', id), { ...userForm, idNumber: cleanDpi, id, uniqueCode });
+                setUserForm({ fullName: '', idNumber: '', phone: '', address: '' });
+                showNotification('Miembro registrado con éxito y código QR asignado');
+            };
+
+            const handleDeleteUser = async (id) => {
+                if (confirm('¿Eliminar este miembro?')) {
+                    await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'users', id));
+                    showNotification('Miembro eliminado');
+                }
+            };
+
+            const handleAddActivity = async (e) => {
+                e.preventDefault();
+                if (!activityForm.name || !activityForm.date) return showNotification('Nombre y fecha obligatorios', 'error');
+                const id = generateId();
+                await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'activities', id), { ...activityForm, id });
+                setActivityForm({ name: '', date: '' });
+                showNotification('Actividad programada');
+            };
+
+            const handleDeleteActivity = async (id) => {
+                if (confirm('¿Eliminar esta actividad?')) {
+                    await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'activities', id));
+                    await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'attendance', id));
+                    showNotification('Actividad eliminada');
+                }
+            };
+
+            const toggleAttendance = async (actId, userId) => {
+                const current = getAttendanceEntry(attendance[actId], userId).present;
+                await markAttendanceRecord(actId, userId, !current);
+            };
+
+            const handleSearchViewer = (e) => {
+                e.preventDefault();
+                const q = viewerQuery.trim().toLowerCase();
+                if (!q) return showNotification('Ingresa un número de DPI o código (ej. CF-...)', 'error');
+                const found = users.find(
+                    u => (u.idNumber && u.idNumber.toLowerCase() === q) ||
+                         (u.uniqueCode && u.uniqueCode.toLowerCase() === q)
+                );
+                if (!found) {
+                    setViewedMember(null);
+                    return showNotification('No se encontró ningún miembro con ese DPI o código', 'error');
+                }
+                setViewedMember(found);
+            };
+
+            const triggerActivityPdf = (actId = pdfActivityId) => {
+                const act = activities.find(a => a.id === actId);
+                if (!act) return showNotification('Selecciona una actividad primero', 'error');
+                setPrintConfig({
+                    type: 'activity',
+                    activity: act,
+                    generatedBy: currentStaff ? `${currentStaff.fullName} (${currentStaff.username})` : 'Sistema',
+                    generatedAt: formatNowDateTime()
+                });
+            };
+
+            const triggerMemberPdf = (memberId = pdfMemberId) => {
+                const member = users.find(u => u.id === memberId);
+                if (!member) return showNotification('Selecciona un miembro primero', 'error');
+                setPrintConfig({
+                    type: 'member',
+                    member,
+                    generatedBy: currentStaff ? `${currentStaff.fullName} (${currentStaff.username})` : 'Sistema',
+                    generatedAt: formatNowDateTime()
+                });
+            };
+
+            const sortedActivities = [...activities].sort((a, b) => new Date(b.date) - new Date(a.date));
+
+            const totalPossible = users.length * activities.length;
+            let totalAttended = 0;
+            activities.forEach(act => {
+                users.forEach(u => {
+                    if (getAttendanceEntry(attendance[act.id], u.id).present) totalAttended++;
+                });
+            });
+            const globalPct = totalPossible > 0 ? Math.round((totalAttended / totalPossible) * 100) : 0;
+
+            const activeViewedMember = viewedMember ? (users.find(u => u.id === viewedMember.id) || viewedMember) : null;
+
+            if (!currentStaff) {
+                return (
+                    <div className="min-h-screen bg-slate-100 flex flex-col justify-center items-center p-4">
+                        {notification && (
+                            <div className={`fixed top-4 left-1/2 transform -translate-x-1/2 p-4 rounded-xl shadow-xl z-50 text-white font-bold text-sm ${notification.type === 'error' ? 'bg-rose-500' : 'bg-emerald-600'}`}>
+                                {notification.msg}
+                            </div>
+                        )}
+
+                        <div className="bg-white w-full max-w-md rounded-3xl shadow-xl border border-slate-200 p-7 space-y-6">
+                            <div className="flex flex-col items-center text-center space-y-3">
+                                <img
+                                    src="logo.jpg"
+                                    alt="Logo Cofradía del Rosario"
+                                    className="h-14 w-auto max-w-[220px] rounded-2xl object-contain bg-slate-50 px-3 py-1.5 border border-slate-200"
+                                />
+                                <div>
+                                    <span className="text-[10px] font-black uppercase tracking-widest bg-blue-100 text-blue-800 px-3 py-1 rounded-full">
+                                        Acceso Operativo
+                                    </span>
+                                    <h1 className="text-xl font-black text-slate-900 mt-2">
+                                        Cofradía del Rosario Santo Domingo
+                                    </h1>
+                                    <p className="text-xs text-slate-500 mt-1">
+                                        Ingresa con una de las 10 cuentas predeterminadas.
+                                    </p>
+                                </div>
+                            </div>
+
+                            <form onSubmit={handleLogin} className="space-y-4">
+                                <div>
+                                    <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Usuario</label>
+                                    <input
+                                        type="text"
+                                        value={loginForm.username}
+                                        onChange={e => setLoginForm({ ...loginForm, username: e.target.value })}
+                                        placeholder="Ingresa tu usuario"
+                                        className="w-full p-3.5 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold outline-none focus:ring-2 focus:ring-blue-600"
+                                        required
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Contraseña</label>
+                                    <input
+                                        type="password"
+                                        value={loginForm.password}
+                                        onChange={e => setLoginForm({ ...loginForm, password: e.target.value })}
+                                        placeholder="••••••••"
+                                        className="w-full p-3.5 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold outline-none focus:ring-2 focus:ring-blue-600"
+                                        required
+                                    />
+                                </div>
+                                <button
+                                    type="submit"
+                                    className="w-full bg-blue-600 hover:bg-blue-700 text-white p-3.5 rounded-2xl font-bold shadow-lg transition"
+                                >
+                                    Iniciar Sesión
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="min-h-screen flex flex-col justify-between">
+                    <div>
+                        {notification && (
+                            <div className={`fixed top-4 left-1/2 transform -translate-x-1/2 p-4 rounded-xl shadow-xl z-50 text-white font-bold text-sm ${notification.type === 'error' ? 'bg-rose-500' : 'bg-emerald-600'}`}>
+                                {notification.msg}
+                            </div>
+                        )}
+
+                        {/* Modal QR Miembro */}
+                        {qrModalUser && (
+                            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                               <div className="bg-white rounded-3xl p-6 max-w-xs w-full text-center shadow-2xl space-y-4">
+                                    <span className="text-[10px] font-black uppercase tracking-wider bg-blue-100 text-blue-800 px-3 py-1 rounded-full">Carnet Digital QR</span>
+                                    <h3 className="text-lg font-black text-slate-800">{qrModalUser.fullName}</h3>
+                                    <p className="text-xs text-slate-400">Código: <span className="font-bold text-slate-700">{qrModalUser.uniqueCode || qrModalUser.idNumber}</span></p>
+                                    
+                                    <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 flex justify-center">
+                                        <div ref={qrContainerRef}></div>
+                                    </div>
+                                    <button onClick={() => setQrModalUser(null)} className="w-full bg-slate-900 text-white p-3 rounded-xl font-bold text-xs">Cerrar</button>
+                               </div>
+                            </div>
+                        )}
+
+                        {/* Barra Superior con Logo Horizontal en la esquina superior izquierda */}
+                        <header className="bg-blue-600 text-white py-2.5 px-4 md:px-12 shadow-md flex justify-between items-center gap-2">
+                            <div className="flex items-center gap-3 min-w-0">
+                                <img 
+                                    src="logo.jpg" 
+                                    alt="Logo Cofradía del Rosario" 
+                                    className="h-10 md:h-11 w-auto max-w-[130px] md:max-w-[180px] rounded-xl object-contain bg-white px-2 py-1 shadow-sm shrink-0"
+                                />
+                                <h1 className="text-xs md:text-sm font-black tracking-widest uppercase leading-tight truncate">
+                                    COFRADÍA DEL ROSARIO SANTO DOMINGO ASISTENCIA
+                                </h1>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                                <span className="hidden sm:inline text-xs bg-blue-500 text-white px-3 py-1 rounded-full font-bold shadow-inner">
+                                    {currentStaff.username}
+                                </span>
+                                <button
+                                    onClick={handleLogout}
+                                    className="text-xs bg-slate-900/80 hover:bg-slate-900 text-white px-3 py-1.5 rounded-full font-bold transition"
+                                >
+                                    Salir
+                                </button>
+                            </div>
+                        </header>
+
+                        <main className="max-w-6xl mx-auto p-4 md:p-8 space-y-6">
+                            
+                            {/* PESTAÑA INICIO / DASHBOARD */}
+                            {activeTab === 'dashboard' && (
+                                <div className="space-y-6">
+                                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                                        <div>
+                                            <p className="text-xs font-bold uppercase text-slate-400 tracking-wider">Inicio</p>
+                                            <h2 className="text-3xl font-black text-slate-900 mt-0.5">Centro de Control</h2>
+                                            <p className="text-xs text-slate-500 mt-1">
+                                                Operador activo: <span className="font-bold text-slate-700">{currentStaff.fullName}</span>
+                                            </p>
+                                        </div>
+
+                                        <div className="flex items-center gap-2 text-xs font-bold text-slate-700 bg-white px-4 py-2 rounded-2xl border border-slate-200 shadow-sm self-start md:self-auto">
+                                            <span className="text-[10px] font-bold text-slate-400 uppercase">Estado del sistema</span>
+                                            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                                            <span className="text-emerald-700">Conectado a la nube</span>
+                                        </div>
+                                    </div>
+
+                                    {/* Tarjetas Superiores */}
+                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                                        <div onClick={() => setActiveTab('attendance')} className="bg-blue-600 hover:bg-blue-700 text-white p-7 rounded-3xl shadow-lg cursor-pointer transition flex flex-col justify-between min-h-[160px]">
+                                            <div>
+                                                <svg className="w-7 h-7 mb-3 text-blue-200" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012-2m-6 9l2 2 4-4"></path></svg>
+                                                <h3 className="text-2xl font-black">Tomar asistencia</h3>
+                                                <p className="text-xs text-blue-100 mt-1">QR, NFC o marcación manual con hora y usuario</p>
+                                            </div>
+                                        </div>
+
+                                        <div onClick={() => setActiveTab('users')} className="bg-emerald-600 hover:bg-emerald-700 text-white p-7 rounded-3xl shadow-lg cursor-pointer transition flex flex-col justify-between min-h-[160px]">
+                                            <div>
+                                                <svg className="w-7 h-7 mb-3 text-emerald-200" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"></path></svg>
+                                                <h3 className="text-4xl font-black">{users.length}</h3>
+                                                <p className="text-xs text-emerald-100 mt-1">Miembros registrados</p>
+                                            </div>
+                                        </div>
+
+                                        <div onClick={() => setActiveTab('activities')} className="bg-indigo-600 hover:bg-indigo-700 text-white p-7 rounded-3xl shadow-lg cursor-pointer transition flex flex-col justify-between min-h-[160px]">
+                                            <div>
+                                                <svg className="w-7 h-7 mb-3 text-indigo-200" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                                                <h3 className="text-4xl font-black">{activities.length}</h3>
+                                                <p className="text-xs text-indigo-100 mt-1">Actividades</p>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Gestión Rápida de PDF por Actividad y por Miembro */}
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                                        <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
+                                            <div>
+                                                <p className="text-[10px] font-black uppercase tracking-wider text-blue-600">Exportar PDF</p>
+                                                <h3 className="text-xl font-black text-slate-900 mt-0.5">PDF por Actividad</h3>
+                                                <p className="text-xs text-slate-500 mt-1">Genera reporte con asistentes, fecha/hora y quién tomó la asistencia.</p>
+                                            </div>
+                                            <select
+                                                value={pdfActivityId}
+                                                onChange={e => setPdfActivityId(e.target.value)}
+                                                className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold outline-none"
+                                            >
+                                                {sortedActivities.length === 0 ? (
+                                                    <option value="">Sin actividades disponibles</option>
+                                                ) : (
+                                                    sortedActivities.map(a => <option key={a.id} value={a.id}>{a.name} ({a.date})</option>)
+                                                )}
+                                            </select>
+                                            <button
+                                                onClick={() => triggerActivityPdf(pdfActivityId)}
+                                                className="w-full bg-blue-600 hover:bg-blue-700 text-white p-3.5 rounded-2xl font-bold text-xs shadow transition"
+                                            >
+                                                Generar PDF de Actividad
+                                            </button>
+                                        </div>
+
+                                        <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
+                                            <div>
+                                                <p className="text-[10px] font-black uppercase tracking-wider text-purple-600">Exportar PDF</p>
+                                                <h3 className="text-xl font-black text-slate-900 mt-0.5">PDF por Miembro</h3>
+                                                <p className="text-xs text-slate-500 mt-1">Genera historial de asistencia de un miembro con fecha, hora y encargado.</p>
+                                            </div>
+                                            <select
+                                                value={pdfMemberId}
+                                                onChange={e => setPdfMemberId(e.target.value)}
+                                                className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold outline-none"
+                                            >
+                                                {users.length === 0 ? (
+                                                    <option value="">Sin miembros registrados</option>
+                                                ) : (
+                                                    users.map(u => <option key={u.id} value={u.id}>{u.fullName} — DPI: {u.idNumber}</option>)
+                                                )}
+                                            </select>
+                                            <button
+                                                onClick={() => triggerMemberPdf(pdfMemberId)}
+                                                className="w-full bg-purple-600 hover:bg-purple-700 text-white p-3.5 rounded-2xl font-bold text-xs shadow transition"
+                                            >
+                                                Generar PDF de Miembro
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    {/* Tarjetas Inferiores del Dashboard */}
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                                        <div onClick={() => setActiveTab('reports')} className="bg-purple-600 hover:bg-purple-700 text-white p-7 rounded-3xl shadow-lg cursor-pointer transition flex flex-col justify-between min-h-[150px]">
+                                            <div>
+                                                <svg className="w-7 h-7 mb-3 text-purple-200" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 3.055A9.001 9.001 0 1020.945 13H11V3.055z"></path><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M20.488 9H15V3.512A9.025 9.025 0 0120.488 9z"></path></svg>
+                                                <h3 className="text-2xl font-black">Reportes y estadísticas</h3>
+                                                <p className="text-xs text-purple-100 mt-1">Consulta asistencia por actividad o persona</p>
+                                            </div>
+                                        </div>
+
+                                        <div className="bg-slate-900 text-white p-7 rounded-3xl shadow-lg flex flex-col justify-between min-h-[150px]">
+                                            <div>
+                                                <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Asistencia Global</p>
+                                                <h3 className="text-5xl font-black text-white mt-1">{globalPct}%</h3>
+                                            </div>
+                                            <div className="w-full bg-slate-800 h-2 rounded-full mt-4 overflow-hidden">
+                                                <div className="bg-blue-500 h-full transition-all duration-500" style={{ width: `${globalPct}%` }}></div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Bloques inferiores */}
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-2">
+                                        <div className="bg-white p-7 rounded-3xl border border-slate-200 shadow-sm flex flex-col justify-between">
+                                            <div>
+                                                <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Visualizador por DPI / Código</p>
+                                                <h3 className="text-2xl font-black text-slate-900 mt-1">Consulta de Miembro</h3>
+                                                <p className="text-xs text-slate-500 mt-2 leading-relaxed">Permite revisar el estado de asistencia de un miembro con su DPI o código CF, viendo fecha, hora y quién registró.</p>
+                                            </div>
+                                            <button onClick={() => setActiveTab('viewer')} className="mt-6 bg-blue-600 hover:bg-blue-700 text-white p-3.5 rounded-2xl font-bold text-xs shadow transition">Abrir Visualizador por DPI</button>
+                                        </div>
+
+                                        <div className="bg-white p-7 rounded-3xl border border-slate-200 shadow-sm space-y-3">
+                                            <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Acciones Rápidas</p>
+                                            <div onClick={() => setActiveTab('users')} className="p-4 rounded-2xl border border-slate-100 bg-slate-50 hover:bg-slate-100 cursor-pointer transition flex items-center justify-between font-bold text-sm text-slate-800">
+                                                <span>👤 Gestionar miembros y códigos QR</span>
+                                                <span className="text-blue-600">&rarr;</span>
+                                            </div>
+                                            <div onClick={() => setActiveTab('activities')} className="p-4 rounded-2xl border border-slate-100 bg-slate-50 hover:bg-slate-100 cursor-pointer transition flex items-center justify-between font-bold text-sm text-slate-800">
+                                                <span>📅 Programar nueva actividad</span>
+                                                <span className="text-blue-600">&rarr;</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* PESTAÑA MIEMBROS */}
+                            {activeTab === 'users' && (
+                                <div className="space-y-6">
+                                    <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-200">
+                                        <h2 className="text-lg font-black text-slate-800 mb-4">Registrar Nuevo Miembro</h2>
+                                        <form onSubmit={handleAddUser} className="space-y-3">
+                                            <input type="text" value={userForm.fullName} onChange={e => setUserForm({...userForm, fullName: e.target.value})} placeholder="Nombre Completo *" className="w-full p-3.5 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold outline-none focus:ring-2 focus:ring-blue-600" required />
+                                            <input type="text" value={userForm.idNumber} onChange={e => setUserForm({...userForm, idNumber: e.target.value})} placeholder="Número de DPI *" className="w-full p-3.5 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold outline-none focus:ring-2 focus:ring-blue-600" required />
+                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                                <input type="tel" value={userForm.phone} onChange={e => setUserForm({...userForm, phone: e.target.value})} placeholder="Teléfono" className="w-full p-3.5 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold outline-none focus:ring-2 focus:ring-blue-600" />
+                                                <input type="text" value={userForm.address} onChange={e => setUserForm({...userForm, address: e.target.value})} placeholder="Dirección / Zona" className="w-full p-3.5 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold outline-none focus:ring-2 focus:ring-blue-600" />
+                                            </div>
+                                            <button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white p-3.5 rounded-2xl font-bold shadow-lg transition">Guardar Miembro y Generar QR</button>
+                                        </form>
+                                    </div>
+
+                                    <div className="bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden">
+                                        <div className="p-4 bg-slate-50 border-b border-slate-100 flex justify-between items-center">
+                                            <h3 className="font-bold text-slate-700 text-sm">Directorio de Miembros con Código QR</h3>
+                                            <span className="bg-blue-100 text-blue-800 text-xs font-black px-2.5 py-1 rounded-full">{users.length}</span>
+                                        </div>
+                                        <div className="divide-y divide-slate-100 max-h-[500px] overflow-y-auto">
+                                            {users.length === 0 ? (
+                                                <p className="p-6 text-center text-slate-400 text-xs">No hay miembros registrados.</p>
+                                            ) : (
+                                                users.map(u => (
+                                                    <div key={u.id} className="p-4 flex flex-col md:flex-row justify-between items-start md:items-center gap-3 hover:bg-slate-50">
+                                                        <div>
+                                                            <div className="flex items-center gap-2">
+                                                                <p className="font-bold text-slate-800 text-sm">{u.fullName}</p>
+                                                                <span className="text-[10px] font-black bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md">{u.uniqueCode || ('CF-' + u.idNumber)}</span>
+                                                            </div>
+                                                            <p className="text-xs text-slate-400 mt-0.5">DPI: {u.idNumber} {u.phone ? `• ${u.phone}` : ''}</p>
+                                                        </div>
+                                                        <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-end">
+                                                            <button onClick={() => triggerMemberPdf(u.id)} className="text-xs bg-purple-50 text-purple-800 hover:bg-purple-100 font-bold px-3 py-1.5 rounded-xl transition border border-purple-200">PDF</button>
+                                                            <button onClick={() => setQrModalUser(u)} className="text-xs bg-amber-50 text-amber-800 hover:bg-amber-100 font-bold px-3 py-1.5 rounded-xl transition border border-amber-200">Ver Código QR</button>
+                                                            <button onClick={() => handleDeleteUser(u.id)} className="text-xs text-rose-600 font-bold px-3 py-1.5 bg-rose-50 hover:bg-rose-100 rounded-xl transition">Eliminar</button>
+                                                        </div>
+                                                    </div>
+                                                ))
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* PESTAÑA ACTIVIDADES */}
+                            {activeTab === 'activities' && (
+                                <div className="space-y-6">
+                                    <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-200">
+                                        <h2 className="text-lg font-black text-slate-800 mb-4">Programar Nueva Actividad</h2>
+                                        <form onSubmit={handleAddActivity} className="space-y-3">
+                                            <div>
+                                                <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Nombre de la Actividad *</label>
+                                                <input type="text" value={activityForm.name} onChange={e => setActivityForm({...activityForm, name: e.target.value})} placeholder="Ej. Procesión / Rezado / Reunión" className="w-full p-3.5 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold outline-none focus:ring-2 focus:ring-blue-600" required />
+                                            </div>
+                                            <div>
+                                                <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Fecha Programada *</label>
+                                                <input type="date" value={activityForm.date} onChange={e => setActivityForm({...activityForm, date: e.target.value})} className="w-full p-3.5 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold outline-none focus:ring-2 focus:ring-blue-600" required />
+                                            </div>
+                                            <button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white p-3.5 rounded-2xl font-bold shadow-lg transition">Guardar Actividad</button>
+                                        </form>
+                                    </div>
+
+                                    <div className="bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden">
+                                        <div className="p-4 bg-slate-50 border-b border-slate-100 flex justify-between items-center">
+                                            <h3 className="font-bold text-slate-700 text-sm">Actividades Registradas</h3>
+                                            <span className="bg-blue-100 text-blue-800 text-xs font-black px-2.5 py-1 rounded-full">{sortedActivities.length}</span>
+                                        </div>
+                                        <div className="divide-y divide-slate-100 max-h-[500px] overflow-y-auto">
+                                            {sortedActivities.length === 0 ? (
+                                                <p className="p-6 text-center text-slate-400 text-xs">No hay actividades creadas.</p>
+                                            ) : (
+                                                sortedActivities.map(act => (
+                                                    <div key={act.id} className="p-4 flex justify-between items-center hover:bg-slate-50 gap-2">
+                                                        <div>
+                                                            <span className="text-[10px] font-black bg-blue-50 text-blue-700 px-2.5 py-1 rounded-md">{act.date}</span>
+                                                            <h4 className="font-bold text-slate-800 text-sm mt-1.5">{act.name}</h4>
+                                                        </div>
+                                                        <div className="flex items-center gap-2">
+                                                            <button onClick={() => triggerActivityPdf(act.id)} className="text-xs bg-blue-50 text-blue-700 hover:bg-blue-100 font-bold px-3 py-1.5 rounded-xl transition">PDF</button>
+                                                            <button onClick={() => handleDeleteActivity(act.id)} className="text-xs text-rose-600 font-bold px-3 py-1.5 bg-rose-50 hover:bg-rose-100 rounded-xl transition">Eliminar</button>
+                                                        </div>
+                                                    </div>
+                                                ))
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* PESTAÑA ASISTENCIA */}
+                            {activeTab === 'attendance' && (
+                                <div className="space-y-6">
+                                    <div className="bg-white p-5 rounded-3xl shadow-sm border border-slate-200">
+                                        <label className="block text-xs font-black uppercase text-slate-400 mb-2">Selecciona la Actividad Activa</label>
+                                        <select value={selectedActivityForAttendance} onChange={e => setSelectedActivityForAttendance(e.target.value)} className="w-full p-3.5 bg-slate-50 border border-slate-200 rounded-2xl font-bold text-sm outline-none">
+                                            {sortedActivities.map(a => <option key={a.id} value={a.id}>{a.name} ({a.date})</option>)}
+                                        </select>
+                                    </div>
+
+                                    {selectedActivityForAttendance && (
+                                        <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-200 space-y-4">
+                                            <button onClick={() => setScannerActive(!scannerActive)} className="w-full bg-blue-600 hover:bg-blue-700 text-white p-3.5 rounded-2xl font-bold shadow-lg transition">
+                                                {scannerActive ? 'Cerrar Escáner QR' : 'Abrir Escáner QR de Asistencia'}
+                                            </button>
+                                            {scannerActive && <div id="qr-reader" className="mb-4"></div>}
+
+                                            <h4 className="font-bold text-slate-700 text-sm pt-2">Marcación Manual (registra usuario, fecha y hora)</h4>
+                                            <div className="divide-y divide-slate-100 max-h-[450px] overflow-y-auto border border-slate-100 rounded-2xl">
+                                                {users.map(u => {
+                                                    const entry = getAttendanceEntry(attendance[selectedActivityForAttendance], u.id);
+                                                    const isPresent = entry.present;
+                                                    return (
+                                                        <div key={u.id} onClick={() => toggleAttendance(selectedActivityForAttendance, u.id)} className="p-3.5 flex justify-between items-center cursor-pointer hover:bg-slate-50 transition gap-3">
+                                                            <div>
+                                                                <p className="font-bold text-slate-800 text-sm">{u.fullName}</p>
+                                                                <p className="text-[11px] text-slate-400">DPI: {u.idNumber} | Código: {u.uniqueCode}</p>
+                                                                {isPresent && entry.markedAt && (
+                                                                    <p className="text-[11px] text-emerald-700 font-semibold mt-0.5">
+                                                                        {entry.markedAt} • Por: {entry.markedBy}
+                                                                    </p>
+                                                                )}
+                                                            </div>
+                                                            <span className={`px-3 py-1 rounded-full text-xs font-black shrink-0 ${isPresent ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-400'}`}>
+                                                                {isPresent ? 'PRESENTE' : 'AUSENTE'}
+                                                            </span>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {/* PESTAÑA VISUALIZADOR DEL MIEMBRO (POR DPI / CÓDIGO) */}
+                            {activeTab === 'viewer' && (
+                                <div className="space-y-6">
+                                    <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-200 space-y-4">
+                                        <div>
+                                            <p className="text-[10px] font-black uppercase text-blue-600 tracking-wider">Visualizador del Miembro</p>
+                                            <h2 className="text-xl font-black text-slate-900 mt-0.5">Consultar Asistencia por DPI o Código</h2>
+                                            <p className="text-xs text-slate-500 mt-1">
+                                                Ingresa el número de DPI o código (ejemplo: CF-...) para revisar su carnet y detalle de asistencia.
+                                            </p>
+                                        </div>
+
+                                        <form onSubmit={handleSearchViewer} className="flex flex-col sm:flex-row gap-3">
+                                            <input
+                                                type="text"
+                                                value={viewerQuery}
+                                                onChange={e => setViewerQuery(e.target.value)}
+                                                placeholder="Escribe el DPI o código CF-..."
+                                                className="flex-1 p-3.5 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold outline-none focus:ring-2 focus:ring-blue-600"
+                                            />
+                                            <button
+                                                type="submit"
+                                                className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-3.5 rounded-2xl font-bold text-sm shadow transition"
+                                            >
+                                                Consultar
+                                            </button>
+                                        </form>
+                                    </div>
+
+                                    {activeViewedMember && (
+                                        <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-200 space-y-6">
+                                            <div className="flex flex-col sm:flex-row justify-between gap-6 border-b border-slate-100 pb-6">
+                                                <div className="space-y-2">
+                                                    <span className="text-[10px] font-black uppercase bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full">
+                                                        Ficha del Miembro
+                                                    </span>
+                                                    <h3 className="text-2xl font-black text-slate-900">{activeViewedMember.fullName}</h3>
+                                                    <p className="text-xs text-slate-600">
+                                                        <strong>DPI:</strong> {activeViewedMember.idNumber} &bull; <strong>Código:</strong> {activeViewedMember.uniqueCode || ('CF-' + activeViewedMember.idNumber)}
+                                                    </p>
+                                                    {(activeViewedMember.phone || activeViewedMember.address) && (
+                                                        <p className="text-xs text-slate-500">
+                                                            {activeViewedMember.phone ? `Tel: ${activeViewedMember.phone}` : ''}
+                                                            {activeViewedMember.phone && activeViewedMember.address ? ' • ' : ''}
+                                                            {activeViewedMember.address ? `Dirección: ${activeViewedMember.address}` : ''}
+                                                        </p>
+                                                    )}
+                                                </div>
+
+                                                <div className="flex flex-col items-center justify-between bg-slate-50 p-4 rounded-2xl border border-slate-200 gap-3 self-start">
+                                                    <div ref={viewerQrRef}></div>
+                                                    <button
+                                                        onClick={() => triggerMemberPdf(activeViewedMember.id)}
+                                                        className="w-full bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition"
+                                                    >
+                                                        Descargar / Imprimir PDF
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            <div className="space-y-3">
+                                                <h4 className="font-black text-slate-800 text-sm">Historial de Asistencia por Actividad</h4>
+                                                <div className="divide-y divide-slate-100 border border-slate-100 rounded-2xl overflow-hidden">
+                                                    {sortedActivities.length === 0 ? (
+                                                        <p className="p-4 text-xs text-slate-400 text-center">No hay actividades registradas.</p>
+                                                    ) : (
+                                                        sortedActivities.map(act => {
+                                                            const entry = getAttendanceEntry(attendance[act.id], activeViewedMember.id);
+                                                            return (
+                                                                <div key={act.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white">
+                                                                    <div>
+                                                                        <p className="font-bold text-slate-800 text-sm">{act.name}</p>
+                                                                        <p className="text-xs text-slate-400">Fecha actividad: {act.date}</p>
+                                                                        {entry.present && (
+                                                                            <p className="text-xs text-slate-600 mt-1">
+                                                                                Registrado el <strong>{entry.markedAt}</strong> por <strong>{entry.markedBy}</strong>
+                                                                            </p>
+                                                                        )}
+                                                                    </div>
+                                                                    <span className={`px-3 py-1 rounded-full text-xs font-black self-start sm:self-center ${entry.present ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-50 text-rose-600'}`}>
+                                                                        {entry.present ? 'PRESENTE' : 'AUSENTE'}
+                                                                    </span>
+                                                                </div>
+                                                            );
+                                                        })
+                                                    )}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {/* PESTAÑA REPORTES */}
+                            {activeTab === 'reports' && (
+                                <div className="space-y-6">
+                                    <div className="bg-white p-5 rounded-3xl shadow-sm border border-slate-200 flex flex-col md:flex-row md:items-end justify-between gap-4">
+                                        <div className="flex-1">
+                                            <label className="block text-xs font-black uppercase text-slate-400 mb-2">Selecciona Actividad para Reporte</label>
+                                            <select value={selectedActivityForReport} onChange={e => setSelectedActivityForReport(e.target.value)} className="w-full p-3.5 bg-slate-50 border border-slate-200 rounded-2xl font-bold text-sm outline-none">
+                                                {sortedActivities.map(a => <option key={a.id} value={a.id}>{a.name} ({a.date})</option>)}
+                                            </select>
+                                        </div>
+                                        {selectedActivityForReport && (
+                                            <button
+                                                onClick={() => triggerActivityPdf(selectedActivityForReport)}
+                                                className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-3.5 rounded-2xl font-bold text-xs shadow transition shrink-0"
+                                            >
+                                                Exportar PDF de Actividad
+                                            </button>
+                                        )}
+                                    </div>
+
+                                    {selectedActivityForReport && (() => {
+                                        const presentList = users.filter(u => getAttendanceEntry(attendance[selectedActivityForReport], u.id).present);
+                                        const present = presentList.length;
+                                        const absent = users.length - present;
+                                        const pct = users.length ? Math.round((present / users.length) * 100) : 0;
+                                        return (
+                                            <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-200 space-y-5">
+                                                <h3 className="font-black text-lg text-slate-800">Resumen Consolidado</h3>
+                                                <div className="grid grid-cols-3 gap-3 text-center">
+                                                    <div className="bg-emerald-50 p-4 rounded-2xl border border-emerald-100"><p className="text-[10px] uppercase font-bold text-emerald-600">Presentes</p><p className="text-2xl font-black text-emerald-700 mt-1">{present}</p></div>
+                                                    <div className="bg-rose-50 p-4 rounded-2xl border border-rose-100"><p className="text-[10px] uppercase font-bold text-rose-600">Ausentes</p><p className="text-2xl font-black text-rose-700 mt-1">{absent}</p></div>
+                                                    <div className="bg-amber-50 p-4 rounded-2xl border border-amber-100"><p className="text-[10px] uppercase font-bold text-amber-800">Efectividad</p><p className="text-2xl font-black text-amber-800 mt-1">{pct}%</p></div>
+                                                </div>
+
+                                                <div className="space-y-2">
+                                                    <h4 className="text-xs font-black uppercase text-slate-400">Detalle de Asistencias (Usuario, Fecha y Hora)</h4>
+                                                    <div className="divide-y divide-slate-100 border border-slate-100 rounded-2xl overflow-hidden">
+                                                        {users.map(u => {
+                                                            const entry = getAttendanceEntry(attendance[selectedActivityForReport], u.id);
+                                                            return (
+                                                                <div key={u.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                                                    <div>
+                                                                        <p className="font-bold text-sm text-slate-800">{u.fullName} <span className="text-xs font-normal text-slate-400">({u.idNumber})</span></p>
+                                                                        {entry.present ? (
+                                                                            <p className="text-xs text-slate-500">
+                                                                                Marcado: <strong>{entry.markedAt}</strong> &bull; Encargado: <strong>{entry.markedBy}</strong>
+                                                                            </p>
+                                                                        ) : (
+                                                                            <p className="text-xs text-slate-400">Sin marcación registrada</p>
+                                                                        )}
+                                                                    </div>
+                                                                    <span className={`px-3 py-1 rounded-full text-xs font-black self-start sm:self-center ${entry.present ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-400'}`}>
+                                                                        {entry.present ? 'PRESENTE' : 'AUSENTE'}
+                                                                    </span>
+                                                                </div>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        );
+                                    })()}
+                                </div>
+                            )}
+                        </main>
+                    </div>
+
+                    {/* Área dedicada a impresión / PDF */}
+                    <div id="print-area" className="p-6">
+                        {printConfig && (
+                            <div className="space-y-6">
+                                <div className="flex items-center justify-between border-b-2 border-slate-800 pb-4">
+                                    <div className="flex items-center gap-4">
+                                        <img src="logo.jpg" alt="Logo" className="h-14 w-auto max-w-[180px] object-contain" />
+                                        <div>
+                                            <h1 className="text-lg font-black uppercase tracking-wide">
+                                                Cofradía del Rosario Santo Domingo
+                                            </h1>
+                                            <p className="text-xs text-slate-600">
+                                                {printConfig.type === 'activity'
+                                                    ? `Reporte de Asistencia por Actividad: ${printConfig.activity.name} (${printConfig.activity.date})`
+                                                    : `Historial de Asistencia del Miembro: ${printConfig.member.fullName}`}
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <div className="text-right text-[11px] text-slate-600">
+                                        <p><strong>Emitido:</strong> {printConfig.generatedAt}</p>
+                                        <p><strong>Por:</strong> {printConfig.generatedBy}</p>
+                                    </div>
+                                </div>
+
+                                {printConfig.type === 'activity' && (() => {
+                                    const act = printConfig.activity;
+                                    const presentCount = users.filter(u => getAttendanceEntry(attendance[act.id], u.id).present).length;
+                                    const absentCount = users.length - presentCount;
+                                    return (
+                                        <div className="space-y-4">
+                                            <div className="grid grid-cols-3 gap-3 text-center border border-slate-300 rounded-xl p-3 bg-slate-50">
+                                                <div><span className="text-[10px] uppercase font-bold block text-slate-500">Presentes</span><strong className="text-base">{presentCount}</strong></div>
+                                                <div><span className="text-[10px] uppercase font-bold block text-slate-500">Ausentes</span><strong className="text-base">{absentCount}</strong></div>
+                                                <div><span className="text-[10px] uppercase font-bold block text-slate-500">Total Miembros</span><strong className="text-base">{users.length}</strong></div>
+                                            </div>
+
+                                            <table className="w-full text-left border-collapse text-xs">
+                                                <thead>
+                                                    <tr className="border-b-2 border-slate-400 bg-slate-100">
+                                                        <th className="p-2">Miembro / DPI</th>
+                                                        <th className="p-2">Estado</th>
+                                                        <th className="p-2">Fecha y Hora</th>
+                                                        <th className="p-2">Tomó Asistencia</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {users.map(u => {
+                                                        const entry = getAttendanceEntry(attendance[act.id], u.id);
+                                                        return (
+                                                            <tr key={u.id} className="border-b border-slate-200 print-break-avoid">
+                                                                <td className="p-2">
+                                                                    <div className="font-bold">{u.fullName}</div>
+                                                                    <div className="text-slate-500">DPI: {u.idNumber} ({u.uniqueCode || ('CF-' + u.idNumber)})</div>
+                                                                </td>
+                                                                <td className="p-2 font-bold">{entry.present ? 'PRESENTE' : 'AUSENTE'}</td>
+                                                                <td className="p-2">{entry.present ? entry.markedAt : '-'}</td>
+                                                                <td className="p-2">{entry.present ? entry.markedBy : '-'}</td>
+                                                            </tr>
+                                                        );
+                                                    })}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    );
+                                })()}
+
+                                {printConfig.type === 'member' && (() => {
+                                    const m = printConfig.member;
+                                    return (
+                                        <div className="space-y-5">
+                                            <div className="border border-slate-300 rounded-2xl p-4 space-y-1 text-xs">
+                                                <h2 className="text-base font-black text-slate-900">{m.fullName}</h2>
+                                                <p><strong>DPI:</strong> {m.idNumber}</p>
+                                                <p><strong>Código Único:</strong> {m.uniqueCode || ('CF-' + m.idNumber)}</p>
+                                                {m.phone && <p><strong>Teléfono:</strong> {m.phone}</p>}
+                                                {m.address && <p><strong>Dirección:</strong> {m.address}</p>}
+                                            </div>
+
+                                            <table className="w-full text-left border-collapse text-xs">
+                                                <thead>
+                                                    <tr className="border-b-2 border-slate-400 bg-slate-100">
+                                                        <th className="p-2">Actividad</th>
+                                                        <th className="p-2">Fecha</th>
+                                                        <th className="p-2">Estado</th>
+                                                        <th className="p-2">Fecha y Hora de Registro</th>
+                                                        <th className="p-2">Tomó Asistencia</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {sortedActivities.map(act => {
+                                                        const entry = getAttendanceEntry(attendance[act.id], m.id);
+                                                        return (
+                                                            <tr key={act.id} className="border-b border-slate-200 print-break-avoid">
+                                                                <td className="p-2 font-bold">{act.name}</td>
+                                                                <td className="p-2">{act.date}</td>
+                                                                <td className="p-2 font-bold">{entry.present ? 'PRESENTE' : 'AUSENTE'}</td>
+                                                                <td className="p-2">{entry.present ? entry.markedAt : '-'}</td>
+                                                                <td className="p-2">{entry.present ? entry.markedBy : '-'}</td>
+                                                            </tr>
+                                                        );
+                                                    })}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    );
+                                })()}
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Barra de Navegación Inferior */}
+                    <nav className="fixed bottom-0 w-full bg-slate-950 text-white border-t border-slate-800 flex justify-around p-3 z-30 shadow-2xl">
+                        <button onClick={() => setActiveTab('dashboard')} className={`text-xs font-bold flex flex-col items-center gap-1 ${activeTab === 'dashboard' ? 'text-blue-400' : 'text-slate-400'}`}><span>Inicio</span></button>
+                        <button onClick={() => setActiveTab('users')} className={`text-xs font-bold flex flex-col items-center gap-1 ${activeTab === 'users' ? 'text-blue-400' : 'text-slate-400'}`}><span>Miembros</span></button>
+                        <button onClick={() => setActiveTab('activities')} className={`text-xs font-bold flex flex-col items-center gap-1 ${activeTab === 'activities' ? 'text-blue-400' : 'text-slate-400'}`}><span>Actividades</span></button>
+                        <button onClick={() => setActiveTab('attendance')} className={`text-xs font-bold flex flex-col items-center gap-1 ${activeTab === 'attendance' ? 'text-blue-400' : 'text-slate-400'}`}><span>Asistencia</span></button>
+                        <button onClick={() => setActiveTab('viewer')} className={`text-xs font-bold flex flex-col items-center gap-1 ${activeTab === 'viewer' ? 'text-blue-400' : 'text-slate-400'}`}><span>Visualizador</span></button>
+                        <button onClick={() => setActiveTab('reports')} className={`text-xs font-bold flex flex-col items-center gap-1 ${activeTab === 'reports' ? 'text-blue-400' : 'text-slate-400'}`}><span>Reportes</span></button>
+                    </nav>
+                </div>
+            );
+        }
+
+        ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+    </script>
+</body>
+</html>
