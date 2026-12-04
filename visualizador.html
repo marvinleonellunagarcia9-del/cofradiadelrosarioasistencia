@@ -17,6 +17,31 @@
 
     <style>
         body { -webkit-tap-highlight-color: transparent; background-color: #f8fafc; }
+
+        /* Firma / Pie de página VIDA Studio */
+        .vida-footer {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            padding: 14px 16px;
+            margin-top: 12px;
+            border-top: 1px solid rgba(148, 163, 184, 0.25);
+            font-size: 0.8rem;
+            color: #64748b;
+        }
+        .vida-footer-logo {
+            height: 24px;
+            width: 24px;
+            object-fit: cover;
+            border-radius: 6px;
+        }
+        .vida-brand-font {
+            font-family: "Viner Hand ITC", "Bradley Hand", "Segoe Script", cursive;
+            font-size: 1rem;
+            color: #0f172a;
+            letter-spacing: 0.3px;
+        }
     </style>
 </head>
 <body class="bg-slate-50 text-slate-900 font-sans min-h-screen flex flex-col justify-between">
@@ -42,6 +67,14 @@
         const app = initializeApp(firebaseConfig);
         const db = getFirestore(app);
         const appId = 'cofradia-rosario-santo-domingo';
+
+        const VidaFooter = () => (
+            <div className="vida-footer">
+                <span>Desarrollado por</span>
+                <img src="vs.jpeg" alt="VIDA Studio" className="vida-footer-logo" />
+                <span className="vida-brand-font">VIDA Studio</span>
+            </div>
+        );
 
         function App() {
             const [users, setUsers] = useState([]);
@@ -318,8 +351,9 @@
                         </main>
                     </div>
 
-                    <footer className="py-6 text-center text-xs text-slate-400">
-                        Asistencia Cofradía del Rosario Santo Domingo
+                    <footer className="py-4 text-center text-xs text-slate-400">
+                        <div>Asistencia Cofradía del Rosario Santo Domingo</div>
+                        <VidaFooter />
                     </footer>
                 </div>
             );

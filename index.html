@@ -18,6 +18,31 @@
         #qr-reader__scan_region { background: black; }
         #qr-reader button { background: #3b82f6; color: white; padding: 10px 20px; border-radius: 10px; font-weight: bold; margin: 5px; cursor: pointer; border: none; }
 
+        /* Firma / Pie de página VIDA Studio */
+        .vida-footer {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            padding: 14px 16px;
+            margin-top: 24px;
+            border-top: 1px solid rgba(148, 163, 184, 0.25);
+            font-size: 0.8rem;
+            color: #64748b;
+        }
+        .vida-footer-logo {
+            height: 24px;
+            width: 24px;
+            object-fit: cover;
+            border-radius: 6px;
+        }
+        .vida-brand-font {
+            font-family: "Viner Hand ITC", "Bradley Hand", "Segoe Script", cursive;
+            font-size: 1rem;
+            color: #0f172a;
+            letter-spacing: 0.3px;
+        }
+
         /* Estilos exclusivos para impresión / exportación a PDF */
         #print-area { display: none; }
 
@@ -92,6 +117,14 @@
             const hora = now.toLocaleTimeString('es-GT', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
             return `${fecha} ${hora}`;
         };
+
+        const VidaFooter = () => (
+            <footer className="vida-footer">
+                <span>Desarrollado por</span>
+                <img src="vs.jpeg" alt="VIDA Studio" className="vida-footer-logo" />
+                <span className="vida-brand-font">VIDA Studio</span>
+            </footer>
+        );
 
         function App() {
             const [currentStaff, setCurrentStaff] = useState(() => {
@@ -363,7 +396,8 @@
 
             if (!currentStaff) {
                 return (
-                    <div className="min-h-screen bg-slate-100 flex flex-col justify-center items-center p-4">
+                    <div className="min-h-screen bg-slate-100 flex flex-col justify-between items-center p-4">
+                        <div className="w-full"></div>
                         {notification && (
                             <div className={`fixed top-4 left-1/2 transform -translate-x-1/2 p-4 rounded-xl shadow-xl z-50 text-white font-bold text-sm ${notification.type === 'error' ? 'bg-rose-500' : 'bg-emerald-600'}`}>
                                 {notification.msg}
@@ -421,6 +455,8 @@
                                 </button>
                             </form>
                         </div>
+
+                        <VidaFooter />
                     </div>
                 );
             }
@@ -917,6 +953,8 @@
                                     })()}
                                 </div>
                             )}
+
+                            <VidaFooter />
                         </main>
                     </div>
 
